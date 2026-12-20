@@ -24,11 +24,12 @@ async function readChat(
   response: Response,
   display: (text: string) => void,
   current: () => boolean,
+  canNotify = current,
 ) {
   if (!current()) return "";
   if (!response.ok || !response.body) {
     const error = response.status === 403 ? await response.json().catch(() => null) : null;
-    if (!current()) return "";
+    if (!current() || !canNotify()) return "";
     toast({
       title: `Chat request failed (${response.status})`,
       description: response.status === 400 || response.status === 404 || error?.code === "model_not_found"
@@ -52,7 +53,7 @@ async function readChat(
   } catch {
     if (current()) {
       display("");
-      toast({ title: "The response was interrupted." });
+      if (canNotify()) toast({ title: "The response was interrupted." });
     }
     return "";
   }
@@ -75,6 +76,7 @@ export default function Home() {
   const [describeImageText, setDescribeImageText] = useState("");
 
   const sectionIdxRef = useRef(0);
+  const passageRef = useRef(0);
 
   const textbookRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<HTMLVideoElement>(null);
@@ -83,6 +85,7 @@ export default function Home() {
   const { dismiss } = useToast();
 
   const clearDocument = () => {
+    passageRef.current++;
     // Clear existing highlights
     const existingHighlights = Array.from(document.getElementsByClassName("highlight-wrapper"));
     for (let i = 0; i < existingHighlights.length; i++) {
@@ -207,6 +210,7 @@ export default function Home() {
   }, [ttsMode]);
 
   const handleExplainAction = useCallback(async (action: "eli5"|"summary"|"poem") => {
+    const passage = passageRef.current;
     const asyncId = asyncIdRef.current;
     setExplainLoading(action);
     setCurrentExplainAction(action);
@@ -221,7 +225,9 @@ export default function Home() {
         "Content-Type": "application/json",
       },
     });
-    await readChat(resp, setExplainCompletion, () => asyncIdRef.current === asyncId);
+    // Reading the same passage aloud shouldn't discard its explanation or hide Stop.
+    await readChat(resp, setExplainCompletion, () => passageRef.current === passage,
+      () => asyncIdRef.current === asyncId && !!playerRef.current?.paused);
     setExplainLoading(null);
   }, [selectedText]);
 
@@ -393,6 +399,7 @@ export default function Home() {
       const nextSectionId = sectionIdxRef.current;
       children[nextSectionId - 1 === -1 ? children.length -1 : nextSectionId - 1].classList.remove("tts-highlight")
       children[nextSectionId].classList.add("tts-highlight");
+      passageRef.current++;
       children[nextSectionId].scrollIntoView();
 
       playerRef.current!.pause();
