@@ -25,10 +25,13 @@ async function readChat(
   display: (text: string) => void,
   current = () => true,
 ) {
+  if (!current()) return "";
   if (!response.ok || !response.body) {
+    const error = response.status === 403 ? await response.json().catch(() => null) : null;
+    if (!current()) return "";
     toast({
       title: `Chat request failed (${response.status})`,
-      description: response.status === 400 || response.status === 404
+      description: response.status === 400 || response.status === 404 || error?.code === "model_not_found"
         ? <>Check OPENAI_CHAT_MODEL and the API key’s model access. <a className="underline" href="https://developers.openai.com/api/docs/deprecations#migration-guidance">Model migration guide</a></>
         : undefined,
     });
@@ -258,6 +261,7 @@ export default function Home() {
 
     if (!text.trim()) return;
     const resp = await getTTSResp(text);
+    if (asyncIdRef.current !== asyncId) return;
     if (!resp.ok) {
       toast({
         title: `Speech request failed (${resp.status})`,

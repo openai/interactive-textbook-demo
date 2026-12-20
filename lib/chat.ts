@@ -28,8 +28,14 @@ export async function streamChat(prompt: string, image64?: string) {
     });
     return new StreamingTextResponse(OpenAIStream(completion));
   } catch (error) {
-    if (error instanceof OpenAI.APIError && error.status === 404) {
-      return new Response(guidance, { status: 404 });
+    if (error instanceof OpenAI.APIError) {
+      if (error.status === 404) return new Response(guidance, { status: 404 });
+      if (error.status === 403) {
+        if (error.code === "model_not_found") {
+          return Response.json({ code: error.code, message: guidance }, { status: 403 });
+        }
+        return new Response("Chat request denied.", { status: 403 });
+      }
     }
     throw error;
   }
