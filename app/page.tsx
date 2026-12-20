@@ -23,7 +23,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 async function readChat(
   response: Response,
   display: (text: string) => void,
-  current = () => true,
+  current: () => boolean,
 ) {
   if (!current()) return "";
   if (!response.ok || !response.body) {
@@ -207,6 +207,7 @@ export default function Home() {
   }, [ttsMode]);
 
   const handleExplainAction = useCallback(async (action: "eli5"|"summary"|"poem") => {
+    const asyncId = asyncIdRef.current;
     setExplainLoading(action);
     setCurrentExplainAction(action);
     setExplainCompletion("");
@@ -220,11 +221,12 @@ export default function Home() {
         "Content-Type": "application/json",
       },
     });
-    await readChat(resp, setExplainCompletion);
+    await readChat(resp, setExplainCompletion, () => asyncIdRef.current === asyncId);
     setExplainLoading(null);
   }, [selectedText]);
 
   const handleTranslate = useCallback(async () => {
+    const asyncId = asyncIdRef.current;
     setTranslateLoading(true);
     const resp = await fetch("/api/translate", {
       method: "POST",
@@ -236,7 +238,7 @@ export default function Home() {
         "Content-Type": "application/json",
       },
     });
-    const completion = await readChat(resp, setTranslation);
+    const completion = await readChat(resp, setTranslation, () => asyncIdRef.current === asyncId);
     setTranslateLoading(false);
 
     return completion;
@@ -300,13 +302,14 @@ export default function Home() {
   }, []);
 
   const handleReadTranslation = useCallback(async () => {
+    const asyncId = Date.now();
+    asyncIdRef.current = asyncId;
     setTranslationTTSLoading(true);
     let existingTranslation = translation;
     if (!existingTranslation) {
       existingTranslation = await handleTranslate();
     }
-    asyncIdRef.current = Date.now()
-    await tts(existingTranslation, asyncIdRef.current)
+    await tts(existingTranslation, asyncId)
     setTranslationTTSLoading(false)
   }, [translation, handleTranslate, tts]);
 
