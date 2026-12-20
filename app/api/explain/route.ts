@@ -1,11 +1,6 @@
-import OpenAI from "openai";
-import { OpenAIStream, StreamingTextResponse } from 'ai'
+import { streamChat } from "@/lib/chat";
 
 export async function POST(request: Request) {
-  const openai = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
-  });
-  
   const req = await request.json();
   
   const prompt = (() => {
@@ -18,14 +13,6 @@ export async function POST(request: Request) {
         return "Make a short poem with proper formatting summarizing the following text:";
     }
   })();
-  
-  const chatCompletion = await openai.chat.completions.create({
-    messages: [{ role: "user", content: `${prompt}\n${req.text}` }],
-    model: "gpt-4",
-    stream: true,
-  });
 
-  const stream = OpenAIStream(chatCompletion);
-
-  return new StreamingTextResponse(stream);
+  return streamChat(`${prompt}\n${req.text}`);
 }

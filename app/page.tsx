@@ -13,12 +13,51 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ToastAction } from "@/components/ui/toast";
-import { useToast } from "@/components/ui/use-toast";
+import { toast, useToast } from "@/components/ui/use-toast";
 import { CheckedState } from "@radix-ui/react-checkbox";
 import { createChunkDecoder } from "ai";
 import { filter, join, trim } from "lodash";
 import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react"
+
+async function readChat(
+  response: Response,
+  display: (text: string) => void,
+  current: () => boolean,
+  canNotify = current,
+) {
+  if (!current()) return "";
+  if (!response.ok || !response.body) {
+    const error = response.status === 403 ? await response.json().catch(() => null) : null;
+    if (!current() || !canNotify()) return "";
+    toast({
+      title: `Chat request failed (${response.status})`,
+      description: response.status === 400 || response.status === 404 || error?.code === "model_not_found"
+        ? <>Check OPENAI_CHAT_MODEL and the API key’s model access. <a className="underline" href="https://developers.openai.com/api/docs/deprecations#migration-guidance">Model migration guide</a></>
+        : undefined,
+    });
+    return "";
+  }
+
+  const reader = response.body.getReader();
+  const decode = createChunkDecoder();
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (!current()) return "";
+      if (done) return text;
+      text += decode(value);
+      display(text);
+    }
+  } catch {
+    if (current()) {
+      display("");
+      if (canNotify()) toast({ title: "The response was interrupted." });
+    }
+    return "";
+  }
+}
 
 export default function Home() {
   const [selectedText, setSelectedText] = useState("");
@@ -37,14 +76,16 @@ export default function Home() {
   const [describeImageText, setDescribeImageText] = useState("");
 
   const sectionIdxRef = useRef(0);
+  const passageRef = useRef(0);
 
   const textbookRef = useRef<HTMLDivElement>(null);
   const playerRef = useRef<HTMLVideoElement>(null);
   const asyncIdRef = useRef<number|null>(null);
 
-  const { dismiss, toast } = useToast();
+  const { dismiss } = useToast();
 
   const clearDocument = () => {
+    passageRef.current++;
     // Clear existing highlights
     const existingHighlights = Array.from(document.getElementsByClassName("highlight-wrapper"));
     for (let i = 0; i < existingHighlights.length; i++) {
@@ -169,6 +210,8 @@ export default function Home() {
   }, [ttsMode]);
 
   const handleExplainAction = useCallback(async (action: "eli5"|"summary"|"poem") => {
+    const passage = passageRef.current;
+    const asyncId = asyncIdRef.current;
     setExplainLoading(action);
     setCurrentExplainAction(action);
     setExplainCompletion("");
@@ -182,23 +225,14 @@ export default function Home() {
         "Content-Type": "application/json",
       },
     });
-    if (resp.body) {
-      const reader = resp.body.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-
-        const decoder = createChunkDecoder();
-        setExplainCompletion((prevCompletion) => prevCompletion + decoder(value));
-      }
-    }
-
+    // Reading the same passage aloud shouldn't discard its explanation or hide Stop.
+    await readChat(resp, setExplainCompletion, () => passageRef.current === passage,
+      () => asyncIdRef.current === asyncId && !!playerRef.current?.paused);
     setExplainLoading(null);
   }, [selectedText]);
 
   const handleTranslate = useCallback(async () => {
+    const asyncId = asyncIdRef.current;
     setTranslateLoading(true);
     const resp = await fetch("/api/translate", {
       method: "POST",
@@ -210,22 +244,7 @@ export default function Home() {
         "Content-Type": "application/json",
       },
     });
-    let completion = "";
-
-    if (resp.body) {
-      const reader = resp.body.getReader();
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) {
-          break;
-        }
-
-        const decoder = createChunkDecoder();
-        const decoded = decoder(value);
-        completion += decoded
-        setTranslation((prevCompletion) => prevCompletion + decoded);
-      }
-    }
+    const completion = await readChat(resp, setTranslation, () => asyncIdRef.current === asyncId);
     setTranslateLoading(false);
 
     return completion;
@@ -248,7 +267,18 @@ export default function Home() {
   const tts = useCallback(async (text: string, asyncId: number) => {
     if (asyncIdRef.current !== asyncId) return;
 
+    if (!text.trim()) return;
     const resp = await getTTSResp(text);
+    if (asyncIdRef.current !== asyncId) return;
+    if (!resp.ok) {
+      toast({
+        title: `Speech request failed (${resp.status})`,
+        description: resp.status === 404
+          ? <a className="underline" href="https://developers.openai.com/api/docs/guides/text-to-speech">Speech migration guide</a>
+          : undefined,
+      });
+      return;
+    }
 
     if (resp.body) {  
       const reader = resp.body.getReader();
@@ -278,13 +308,14 @@ export default function Home() {
   }, []);
 
   const handleReadTranslation = useCallback(async () => {
+    const asyncId = Date.now();
+    asyncIdRef.current = asyncId;
     setTranslationTTSLoading(true);
     let existingTranslation = translation;
     if (!existingTranslation) {
       existingTranslation = await handleTranslate();
     }
-    asyncIdRef.current = Date.now()
-    await tts(existingTranslation, asyncIdRef.current)
+    await tts(existingTranslation, asyncId)
     setTranslationTTSLoading(false)
   }, [translation, handleTranslate, tts]);
 
@@ -333,28 +364,7 @@ export default function Home() {
         },
       });
 
-      let completion = ""
-      if (resp.body) {
-        const reader = resp.body.getReader();
-        while (true) {
-          if (asyncIdRef.current !== asyncId) {
-            setDescribeImageText("");
-            return;
-          };
-
-          const { done, value } = await reader.read();
-          if (done) {
-            break;
-          }
-  
-          const decoder = createChunkDecoder();
-          const decoded = decoder(value);
-          completion += decoded
-          setDescribeImageText((prevCompletion) => prevCompletion + decoded);
-        }
-      }
-
-      return completion
+      return readChat(resp, setDescribeImageText, () => asyncIdRef.current === asyncId);
   }
 
   const handleDescribeImageFromIdx = async (idx: number) => {
@@ -389,6 +399,7 @@ export default function Home() {
       const nextSectionId = sectionIdxRef.current;
       children[nextSectionId - 1 === -1 ? children.length -1 : nextSectionId - 1].classList.remove("tts-highlight")
       children[nextSectionId].classList.add("tts-highlight");
+      passageRef.current++;
       children[nextSectionId].scrollIntoView();
 
       playerRef.current!.pause();
@@ -528,7 +539,10 @@ export default function Home() {
           <Card>
             <CardHeader>
               <CardTitle>Text to Speech</CardTitle>
-              <CardDescription>Using TTS technology to aid the visually impaired</CardDescription>
+              <CardDescription>
+                This demo reads aloud with tts-1, scheduled to shut down January 6, 2027.
+                {" "}<a className="underline" href="https://developers.openai.com/api/docs/guides/text-to-speech">The replacement requires the Realtime API.</a>
+              </CardDescription>
             </CardHeader>
             <CardContent>
               <div className="mb-4 mt-1">
@@ -540,7 +554,7 @@ export default function Home() {
               </div>
 
               <hr/>
-              <div className="text-sm font-medium mb-2 mt-4">Use GPT-V to describe images</div>
+              <div className="text-sm font-medium mb-2 mt-4">Describe images with the selected model</div>
               <div className="flex items-center space-x-1">
                 <Button variant="outline" disabled={describeImageIdxLoading !== -1} onClick={() => handleDescribeImageFromIdx(0)}>
                   {describeImageIdxLoading === 0 && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}

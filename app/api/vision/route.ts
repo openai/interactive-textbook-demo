@@ -1,27 +1,10 @@
-import { OpenAIStream, StreamingTextResponse } from "ai";
-import OpenAI from "openai";
+import { streamChat } from "@/lib/chat";
 
 export async function POST(request: Request) {
-  const openai = new OpenAI({
-    apiKey: process.env.OPENAI_API_KEY,
-  });
-  
   const { image64 } = await request.json();
-  
-  const chatCompletion = await openai.chat.completions.create({
-    messages: [{
-      role: "user",
-      // @ts-ignore
-      content: [
-        "Describe this image for me.",
-        { image: image64, resize: 768 }
-      ],
-    }],
-    model: "gpt-4-vision-preview",
-    stream: true,
-    max_tokens: 500,
-  });
+  if (typeof image64 !== "string" || !image64.trim()) {
+    return new Response("An image is required.", { status: 422 });
+  }
 
-  const stream = OpenAIStream(chatCompletion);
-  return new StreamingTextResponse(stream);
+  return streamChat("Describe this image for me.", image64);
 }

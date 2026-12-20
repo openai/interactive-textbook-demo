@@ -16,5 +16,11 @@ export async function POST(request: Request) {
     }),
   });
 
+  if (!response.ok) {
+    const message = response.status === 404
+      ? "Speech model unavailable. The listed replacement, gpt-realtime-2.1-mini, requires the Realtime API. See https://developers.openai.com/api/docs/guides/text-to-speech"
+      : "Speech request failed.";
+    return new Response(message, { status: response.status });
+  }
   return new Response(response.body, { headers: { 'content-type': 'audio/mp3' } });
 }
